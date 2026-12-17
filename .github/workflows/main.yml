@@ -1,0 +1,54 @@
+name: Windows runner with Tailscale
+
+on:
+  workflow_dispatch:
+
+jobs:
+  tailscale:
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - name: Install Tailscale
+        shell: pwsh
+        run: |
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $installerPath = "$env:TEMP\tailscale.msi"
+
+          Invoke-WebRequest -Uri $tsUrl -OutFile $installerPath
+          Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
+          Remove-Item $installerPath -Force
+
+      - name: Connect to Tailscale
+        shell: pwsh
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          if (-not $env:TAILSCALE_AUTHKEY) {
+            throw "Add TAILSCALE_AUTHKEY to your repository Actions secrets."
+          }
+
+          $tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe"
+          & $tailscale up --authkey=$env:TAILSCALE_AUTHKEY --hostname="gh-runner-$env:GITHUB_RUN_ID"
+
+          $tsIP = $null
+          for ($i = 0; $i -lt 10 -and -not $tsIP; $i++) {
+            Start-Sleep -Seconds 5
+            $tsIP = (& $tailscale ip -4 | Select-Object -First 1)
+          }
+
+          if (-not $tsIP) {
+            throw "Tailscale did not assign an IP address."
+          }
+
+          "TAILSCALE_IP=$tsIP" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Tailscale connected: $tsIP"
+
+      - name: Verify Tailscale connectivity
+        shell: pwsh
+        run: |
+          Write-Host "Tailscale IP: $env:TAILSCALE_IP"
+          if (-not $env:TAILSCALE_IP) {
+            throw "TAILSCALE_IP is not set."
+          }
+          
